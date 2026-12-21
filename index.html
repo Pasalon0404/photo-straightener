@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#242424"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><title>Photo Straightener</title>
+<style>
+:root{--bg:#242424;--panel:#2f2f2f;--line:#474747;--ink:#eee;--dim:#b0b0b0;--go:#f2b84b}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100vh;height:100dvh;overscroll-behavior:none;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line)}
+h1{font-size:17px;font-weight:600;margin:0;margin-right:auto}
+button{font:inherit;color:var(--ink);background:#444;border:0;border-radius:6px;padding:9px 16px;cursor:pointer}
+button:hover{background:#525252}button.go{background:var(--go);color:#221800;font-weight:600}button.go:hover{background:#ffcb69}
+button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+#empty{flex:1;margin:20px;border:2px dashed #666;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
+#empty b{font-size:26px;font-weight:600}#empty p{margin:0;color:var(--dim);max-width:46ch}
+body.over #empty,body.over #view{outline:3px solid var(--go);outline-offset:-3px}
+#work{flex:1;min-height:0;display:grid;grid-template-columns:1fr 290px}
+#view{position:relative;min-width:0;min-height:0;overflow:hidden;touch-action:none;cursor:ew-resize}
+#stage{position:absolute}#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#bar{position:absolute;top:0;bottom:0;width:2px;background:#fff;margin-left:-1px}
+#bar::after{content:"◂ ▸";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;color:#222;border-radius:20px;padding:4px 9px;font-size:13px;white-space:nowrap}
+.tag{position:absolute;bottom:10px;background:#000a;padding:3px 9px;border-radius:4px;font-size:13px}
+#grid{position:absolute;inset:0;background:repeating-linear-gradient(90deg,#fff8 0 1px,transparent 1px 8.333%);pointer-events:none}
+aside{background:var(--panel);border-left:1px solid var(--line);padding:18px;overflow:auto;display:flex;flex-direction:column;gap:18px}
+#name{font-weight:600;overflow-wrap:anywhere}#note{color:var(--dim);margin-top:4px}
+label.s{display:block}label.s span{display:flex;justify-content:space-between}label.s output{color:var(--dim);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--go);margin:6px 0 0}input[type=checkbox]{accent-color:var(--go);width:16px;height:16px;vertical-align:-3px;margin:0 6px 0 0}
+.ends{display:flex;justify-content:space-between;color:var(--dim);font-size:13px}
+#strip{display:flex;gap:8px;padding:10px 20px;border-top:1px solid var(--line);overflow-x:auto}
+#strip button{padding:0;flex:none;height:66px;border-radius:4px;overflow:hidden;border:2px solid transparent;background:#111;min-width:66px}
+#strip button[aria-current=true]{border-color:var(--go)}#strip canvas{height:62px;display:block}
+.acts{display:flex;gap:10px}.acts button{flex:1}
+button{min-height:44px}
+@media(max-width:760px){header{padding:8px 14px;gap:8px}h1{font-size:16px}header button{padding:8px 12px}#empty{margin:14px}#empty b{font-size:23px}
+#work{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}aside{border-left:0;border-top:1px solid var(--line);max-height:52dvh;padding:12px 16px calc(14px + env(safe-area-inset-bottom));gap:12px}
+#name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#note{font-size:14px;margin-top:2px}input[type=range]{height:28px;margin:0}#strip{padding:8px 14px}}
+@media(max-width:950px) and (orientation:landscape) and (max-height:500px){#work{grid-template-columns:minmax(0,1fr) 270px;grid-template-rows:minmax(0,1fr)}aside{max-height:none;border-left:1px solid var(--line)}#strip{display:none!important}}
+</style></head><body>
+<header><h1>Photo Straightener</h1><button id="inst" hidden>Install</button><button id="add">Add photos</button><button id="all" hidden>Save all</button></header>
+<input id="file" type="file" accept="image/*" multiple hidden>
+<main id="empty"><b>Straighten a photo</b><p>Leaning walls, windows and buildings are straightened automatically. Photos stay on this device.</p><button class="go" id="add2">Choose photos</button><p id="tip">Once installed, you can also share photos here straight from Google Photos.</p><p id="err" role="alert"></p></main>
+<div id="work" hidden>
+ <div id="view"><div id="stage"><canvas id="after"></canvas><canvas id="before"></canvas><div id="grid" hidden></div><div id="bar"></div><span class="tag" style="left:10px">Before</span><span class="tag" style="right:10px">After</span></div></div>
+ <aside>
+  <div><div id="name"></div><div id="note" role="status"></div></div>
+  <div class="acts"><button class="go" id="share" hidden>Share</button><button class="go" id="save">Save to device</button></div>
+  <label class="s"><span>Vertical tilt <output id="op"></output></span><input type="range" id="p" min="-40" max="40" step="0.1"></label>
+  <label class="s"><span>Rotate <output id="or"></output></span><input type="range" id="r" min="-20" max="20" step="0.1"></label>
+  <div><label class="s"><span>Crop position</span><input type="range" id="k" min="0" max="1" step="0.01"></label><div class="ends"><span>Keep top</span><span>Keep bottom</span></div></div>
+  <label><input type="checkbox" id="g">Show vertical guides</label>
+  <div class="acts"><button id="auto">Reset</button><button id="rm">Remove</button></div>
+ </aside></div>
+<div id="strip" hidden></div>
+<script id="core">// ---------- Maths core (used by the page and by the background worker) ----------
+const RAD = Math.PI / 180;
+
+// Finds straight edges. gray: Float32Array, returns [x1,y1,x2,y2,len] in pixels.
+function findSegments(gray, w, h, minLen) {
+  const N = w * h, ang = new Float32Array(N), mag = new Float32Array(N);
+  const TH = 2.6, bins = Array.from({ length: 256 }, () => []);
+  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+    const i = y * w + x, a = gray[i + w + 1] - gray[i], b = gray[i + 1] - gray[i + w];
+    const gx = (a + b) / 2, gy = (a - b) / 2, m = Math.hypot(gx, gy);
+    if (m > TH) { mag[i] = m; ang[i] = Math.atan2(gy, gx); bins[Math.min(255, m * 4 | 0)].push(i); }
+  }
+  const used = new Uint8Array(N), out = [], tol = 22.5 * RAD, stack = new Int32Array(N);
+  for (let b = 255; b >= 0; b--) for (const seed of bins[b]) {
+    if (used[seed]) continue;
+    let n = 1, ra = ang[seed], sx = Math.cos(ra), sy = Math.sin(ra);
+    stack[0] = seed; used[seed] = 1;
+    for (let k = 0; k < n; k++) {
+      const p = stack[k], px = p % w, py = (p / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = px + dx, Y = py + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const q = Y * w + X; if (used[q] || !mag[q]) continue;
+        let d = Math.abs(ang[q] - ra); if (d > Math.PI) d = 2 * Math.PI - d;
+        if (d > tol) continue;
+        used[q] = 1; stack[n++] = q; sx += Math.cos(ang[q]); sy += Math.sin(ang[q]); ra = Math.atan2(sy, sx);
+      }
+    }
+    if (n < minLen) continue;
+    let W = 0, cx = 0, cy = 0;
+    for (let k = 0; k < n; k++) { const p = stack[k], m = mag[p]; W += m; cx += m * (p % w); cy += m * ((p / w) | 0); }
+    cx /= W; cy /= W;
+    let xx = 0, yy = 0, xy = 0;
+    for (let k = 0; k < n; k++) { const p = stack[k], m = mag[p], dx = p % w - cx, dy = ((p / w) | 0) - cy; xx += m * dx * dx; yy += m * dy * dy; xy += m * dx * dy; }
+    const t = Math.atan2(2 * xy, xx - yy) / 2, ux = Math.cos(t), uy = Math.sin(t);
+    let lo = 1e9, hi = -1e9, wl = 1e9, wh = -1e9;
+    for (let k = 0; k < n; k++) {
+      const p = stack[k], dx = p % w - cx, dy = ((p / w) | 0) - cy, l = dx * ux + dy * uy, s = dy * ux - dx * uy;
+      if (l < lo) lo = l; if (l > hi) hi = l; if (s < wl) wl = s; if (s > wh) wh = s;
+    }
+    const len = hi - lo, wid = wh - wl + 1;
+    if (len < minLen || len < 6 * wid || n < 0.5 * len * wid) continue;
+    out.push([cx + lo * ux + .5, cy + lo * uy + .5, cx + hi * ux + .5, cy + hi * uy + .5, len]);
+  }
+  return out;
+}
+
+// Up/down direction of the room as the camera saw it, from pitch + roll (radians).
+function downVector(p, r) {
+  return [Math.sin(r) * Math.cos(p), Math.cos(r) * Math.cos(p), -Math.sin(p)];
+}
+function anglesFromVP(vx, vy, vz, f) {
+  let x = vx, y = vy, z = vz * f; if (y < 0) { x = -x; y = -y; z = -z; }
+  return [Math.atan2(-z, Math.hypot(x, y)), Math.atan2(x, y)];
+}
+function rot(p, r) {
+  const c = Math.cos(r), s = Math.sin(r), C = Math.cos(p), S = Math.sin(p);
+  return [c, -s, 0, C * s, C * c, -S, S * s, S * c, C];
+}
+const f35toUnits = (mm, w, h) => mm / 43.267 * Math.hypot(1, h / w);
+
+// Angle (degrees) between a segment and the direction from its middle to a vanishing point.
+function lean(s, vx, vy, vz) {
+  const dx = vx - s.mx * vz, dy = vy - s.my * vz, L = Math.hypot(dx, dy) || 1e-9;
+  return Math.asin(Math.max(-1, Math.min(1, (s.dx * dy - s.dy * dx) / L))) / RAD * (s.dx * dx + s.dy * dy < 0 ? -1 : 1);
+}
+
+// gray image -> camera tilt. mm35 = lens focal length from the photo's own data, if known.
+function analyse(gray, w, h, mm35) {
+  const raw = findSegments(gray, w, h, Math.max(w, h) * 0.025);
+  const segs = raw.map(([x1, y1, x2, y2, len]) => ({
+    mx: ((x1 + x2) / 2 - w / 2) / w, my: ((y1 + y2) / 2 - h / 2) / w,
+    dx: (x2 - x1) / len, dy: (y2 - y1) / len, len: len / h }));
+  let f = f35toUnits(mm35 || 26, w, h);
+  const none = { ok: false, pitch: 0, roll: 0, f, lines: 0 };
+  const V = segs.filter(s => Math.abs(s.dx) < Math.sin(32 * RAD)).sort((a, b) => b.len - a.len).slice(0, 400);
+  if (V.length < 5) return none;
+  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const cum = []; let tot = 0; for (const s of V) cum.push(tot += s.len);
+  const pick = () => { const t = rnd() * tot; let a = 0, b = V.length - 1; while (a < b) { const m = (a + b) >> 1; cum[m] < t ? a = m + 1 : b = m; } return V[a]; };
+  const line = s => [s.dy, -s.dx, s.dx * s.my - s.dy * s.mx];
+  let best = 0, bp = 0, br = 0; const T = 1.0;
+  const score = (p, r) => {
+    const d = downVector(p, r), vx = d[0] * f, vy = d[1] * f, vz = d[2]; let q = 0;
+    for (const s of V) { const e = lean(s, vx, vy, vz) / T; if (e * e < 1) q += Math.min(s.len, .4) * (1 - e * e); }
+    return q * (1 - .35 * (p / (40 * RAD)) ** 2 - .35 * (r / (20 * RAD)) ** 2);
+  };
+  best = score(0, 0);
+  for (let k = 0; k < 2500; k++) {
+    const a = line(pick()), b = line(pick());
+    const v = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    if (Math.hypot(...v) < 1e-6) continue;
+    const [p, r] = anglesFromVP(v[0], v[1], v[2], f);
+    if (Math.abs(p) > 40 * RAD || Math.abs(r) > 20 * RAD) continue;
+    const q = score(p, r); if (q > best) { best = q; bp = p; br = r; }
+  }
+  const res = (s, p, r) => { const d = downVector(p, r); return lean(s, d[0] * f, d[1] * f, d[2]); };
+  for (let it = 0; it < 15; it++) {           // refine on all agreeing lines
+    // weak pull toward "no change", which only matters when evidence is thin
+    let A = (.3 / (15 * RAD)) ** 2 * .1, B = 0, C = (.3 / (10 * RAD)) ** 2 * .1, g = A * bp, k = C * br; const e = 1e-4;
+    for (const s of V) {
+      const r0 = res(s, bp, br); if (Math.abs(r0) > 2) continue;
+      const wt = Math.min(s.len, .4) / (1 + (r0 / .35) ** 2);
+      const jp = (res(s, bp + e, br) - r0) / e, jr = (res(s, bp, br + e) - r0) / e;
+      A += wt * jp * jp; B += wt * jp * jr; C += wt * jr * jr; g += wt * jp * r0; k += wt * jr * r0;
+    }
+    const D = A * C - B * B; if (D < 1e-12) break;
+    bp -= (C * g - B * k) / D; br -= (A * k - B * g) / D;
+  }
+  if (Math.abs(bp) > 40 * RAD || Math.abs(br) > 20 * RAD) return none;
+  const inl = V.filter(s => Math.abs(res(s, bp, br)) < T), sum = inl.reduce((a, s) => a + s.len, 0);
+  if (inl.length < 5 || sum < .6) return { ...none, lines: inl.length };
+  if (!mm35 && Math.abs(bp) > RAD) {           // no lens data: judge it from the walls meeting at right angles
+    const d = downVector(bp, br), VP = [d[0] * f, d[1] * f, d[2]];
+    const O = segs.filter(s => Math.abs(lean(s, ...VP)) > 3).sort((a, b) => b.len - a.len).slice(0, 300);
+    let top = 0, bf = f;
+    for (let mm = 13; mm < 75; mm *= 1.05) {
+      const F = f35toUnits(mm, w, h), [p, r] = anglesFromVP(VP[0], VP[1], VP[2], F), R = rot(p, r); let m = 0;
+      for (let t = 0; t < 90; t += .75) {
+        let q = 0; const c = Math.cos(t * RAD), s = Math.sin(t * RAD);
+        const a = [(c * R[0] + s * R[6]) * F, (c * R[1] + s * R[7]) * F, c * R[2] + s * R[8]];
+        const b = [(-s * R[0] + c * R[6]) * F, (-s * R[1] + c * R[7]) * F, -s * R[2] + c * R[8]];
+        for (const o of O) { const e = Math.min(Math.abs(lean(o, ...a)), Math.abs(lean(o, ...b))); if (e < 1) q += Math.min(o.len, .5) * (1 - e * e); }
+        if (q > m) m = q;
+      }
+      m *= Math.exp(-(Math.log(mm / 24) ** 2) / (2 * .55 ** 2));
+      if (m > top) { top = m; bf = F; }
+    }
+    [bp, br] = anglesFromVP(VP[0], VP[1], VP[2], bf); f = bf;
+  }
+  return { ok: true, pitch: bp, roll: br, f, lines: inl.length };
+}
+
+// Picks the biggest crop of the original shape. keep: 0 = favour top, 1 = favour bottom.
+// Returns the 3x3 matrix taking output pixels (unit width) back to source (unit width).
+function plan(w, h, f, pitch, roll, keep) {
+  const R = rot(pitch, roll), a = h / w;
+  const fwd = (u, v) => { const x = R[0] * u + R[1] * v + R[2] * f, y = R[3] * u + R[4] * v + R[5] * f, z = R[6] * u + R[7] * v + R[8] * f; return [f * x / z, f * y / z]; };
+  const q = [fwd(-.5, -a / 2), fwd(.5, -a / 2), fwd(.5, a / 2), fwd(-.5, a / 2)];
+  const row = y => { let lo = 1e9, hi = -1e9; for (let i = 0; i < 4; i++) { const A = q[i], B = q[(i + 1) % 4]; if ((A[1] - y) * (B[1] - y) <= 0 && A[1] !== B[1]) { const x = A[0] + (y - A[1]) / (B[1] - A[1]) * (B[0] - A[0]); lo = Math.min(lo, x); hi = Math.max(hi, x); } } return [lo, hi]; };
+  const fit = y => { let lo = 0, hi = 4, X = 0; for (let k = 0; k < 28; k++) { const W = (lo + hi) / 2, A = row(y), B = row(y + W * a), l = Math.max(A[0], B[0]), r = Math.min(A[1], B[1]); if (r - l >= W) { lo = W; X = (l + r - W) / 2; } else hi = W; } return [lo, X, y]; };
+  const y0 = Math.min(q[0][1], q[1][1]), y1 = Math.max(q[2][1], q[3][1]), c = [];
+  for (let i = 0; i <= 500; i++) c.push(fit(y0 + (y1 - y0) * i / 500));
+  const m = Math.max(...c.map(e => e[0])), good = c.filter(e => e[0] >= m * .97);
+  const [W, X, Y] = good[Math.round(keep * (good.length - 1))];
+  // output (s,t), s in 0..1, t in 0..a  ->  rotated plane -> source
+  const M = [R[0] * W, R[3] * W, R[0] * X + R[3] * Y + R[6] * f, R[1] * W, R[4] * W, R[1] * X + R[4] * Y + R[7] * f, R[2] * W, R[5] * W, R[2] * X + R[5] * Y + R[8] * f];
+  return { M, f, width: W };
+}
+
+// Recalculates every pixel. Smooth (16-sample) blending for saving, fast (4-sample) for preview.
+function warp(src, w, h, pl, smooth) {
+  const out = new Uint8ClampedArray(w * h * 4), M = pl.M, f = pl.f, a = h / w, wx = new Float64Array(4), wy = new Float64Array(4);
+  const cub = (t, o) => { const t2 = t * t, t3 = t2 * t; o[0] = (-t3 + 2 * t2 - t) / 2; o[1] = (3 * t3 - 5 * t2 + 2) / 2; o[2] = (-3 * t3 + 4 * t2 + t) / 2; o[3] = (t3 - t2) / 2; };
+  let o = 0;
+  for (let y = 0; y < h; y++) {
+    const t = (y + .5) / w;
+    for (let x = 0; x < w; x++, o += 4) {
+      const s = (x + .5) / w, z = f / (M[6] * s + M[7] * t + M[8]);
+      let X = ((M[0] * s + M[1] * t + M[2]) * z + .5) * w - .5, Y = ((M[3] * s + M[4] * t + M[5]) * z + a / 2) * w - .5;
+      X = X < 0 ? 0 : X > w - 1 ? w - 1 : X; Y = Y < 0 ? 0 : Y > h - 1 ? h - 1 : Y;
+      const ix = X | 0, iy = Y | 0, fx = X - ix, fy = Y - iy; let r = 0, g = 0, b = 0;
+      if (smooth && ix > 0 && iy > 0 && ix < w - 2 && iy < h - 2) {
+        cub(fx, wx); cub(fy, wy);
+        for (let j = 0; j < 4; j++) {
+          const p = ((iy + j - 1) * w + ix - 1) * 4, k = wy[j], A = wx[0] * k, B = wx[1] * k, C = wx[2] * k, D = wx[3] * k;
+          r += A * src[p] + B * src[p + 4] + C * src[p + 8] + D * src[p + 12];
+          g += A * src[p + 1] + B * src[p + 5] + C * src[p + 9] + D * src[p + 13];
+          b += A * src[p + 2] + B * src[p + 6] + C * src[p + 10] + D * src[p + 14];
+        }
+      } else {
+        const p = (iy * w + ix) * 4, R = ix < w - 1 ? 4 : 0, Dn = iy < h - 1 ? w * 4 : 0;
+        const A = (1 - fx) * (1 - fy), B = fx * (1 - fy), C = (1 - fx) * fy, D = fx * fy;
+        r = A * src[p] + B * src[p + R] + C * src[p + Dn] + D * src[p + R + Dn];
+        g = A * src[p + 1] + B * src[p + R + 1] + C * src[p + Dn + 1] + D * src[p + R + Dn + 1];
+        b = A * src[p + 2] + B * src[p + R + 2] + C * src[p + Dn + 2] + D * src[p + R + Dn + 2];
+      }
+      out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255;
+    }
+  }
+  return out;
+}
+
+// Greyscale with shadows lifted, so edges in dim rooms still count.
+function toGray(d, n) {
+  const g = new Float32Array(n), lut = new Float32Array(256); for (let i = 0; i < 256; i++) lut[i] = 255 * Math.pow(i / 255, .6);
+  for (let i = 0, p = 0; i < n; i++, p += 4) g[i] = lut[(d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8];
+  return g;
+}
+
+if (typeof document === 'undefined' && typeof self !== 'undefined') self.onmessage = e => {
+  const m = e.data;
+  try {
+    if (m.type === 'analyse') self.postMessage({ id: m.id, result: analyse(toGray(m.data, m.w * m.h), m.w, m.h, m.mm) });
+    else { const r = warp(m.data, m.w, m.h, m.plan, true); self.postMessage({ id: m.id, result: r }, [r.buffer]); }
+  } catch (err) { self.postMessage({ id: m.id, error: String(err) }); }
+};
+</script>
+<script>
+const $ = id => document.getElementById(id), items = []; let cur = null, split = .5, seq = 0, chain = Promise.resolve();
+const worker = new Worker(URL.createObjectURL(new Blob([$('core').textContent], { type: 'text/javascript' }))), waiting = {};
+worker.onmessage = e => { const w = waiting[e.data.id]; delete waiting[e.data.id]; e.data.error ? w[1](Error(e.data.error)) : w[0](e.data.result); };
+const ask = (m, tr) => new Promise((a, b) => { m.id = ++seq; waiting[m.id] = [a, b]; worker.postMessage(m, tr); });
+
+// Reads lens length, colour type and the photo-info block (date, camera, place) from a JPEG.
+async function readInfo(file) {
+  const info = { mm: 0, p3: false, exif: null };
+  try {
+    const b = new Uint8Array(await file.arrayBuffer()); if (b[0] !== 255 || b[1] !== 216) return info;
+    for (let i = 2; i + 4 < b.length && b[i] === 255 && b[i + 1] !== 0xDA;) {
+      const len = b[i + 2] << 8 | b[i + 3], seg = b.subarray(i, i + 2 + len), txt = () => String.fromCharCode(...seg.subarray(4, 900));
+      if (b[i + 1] === 0xE1 && !info.exif && txt().startsWith('Exif')) {
+        const s = seg.slice(), v = new DataView(s.buffer, 10), le = v.getUint16(0) === 0x4949;
+        const u16 = o => v.getUint16(o, le), u32 = o => v.getUint32(o, le);
+        const walk = (o, fn) => { const n = u16(o); for (let k = 0; k < n; k++) fn(u16(o + 2 + k * 12), o + 10 + k * 12); return o + 2 + n * 12; };
+        let sub = 0; const next = walk(u32(4), (t, o) => { if (t === 0x112) v.setUint16(o, 1, le); if (t === 0x8769) sub = u32(o); });
+        v.setUint32(next, 0, le);                       // drop the old, un-straightened thumbnail
+        if (sub) walk(sub, (t, o) => { if (t === 0xA405) info.mm = u16(o); });
+        info.exif = s;
+      } else if (b[i + 1] === 0xE2 && /ICC_PROFILE/.test(txt()) && /Display P3/.test(txt().replace(/\0/g, ''))) info.p3 = true;
+      i += 2 + len;
+    }
+  } catch (e) { console.log('photo info not readable', e); }
+  if (info.mm < 8 || info.mm > 600) info.mm = 0; return info;
+}
+function canvas(w, h, p3) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { colorSpace: p3 ? 'display-p3' : 'srgb', willReadFrequently: true }); x.imageSmoothingQuality = 'high'; return [c, x]; }
+const pixels = (x, w, h) => x.getImageData(0, 0, w, h);
+
+async function load(file) {
+  const it = { file, name: file.name, keep: 0 };
+  it.info = await readInfo(file);
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  it.W = bmp.width; it.H = bmp.height; const k = Math.min(1, 1600 / Math.max(it.W, it.H));
+  it.w = Math.round(it.W * k); it.h = Math.round(it.H * k);
+  const [c, x] = canvas(it.w, it.h, it.info.p3); x.drawImage(bmp, 0, 0, it.w, it.h); bmp.close();
+  it.small = c; it.px = pixels(x, it.w, it.h);
+  it.auto = await ask({ type: 'analyse', data: it.px.data, w: it.w, h: it.h, mm: it.info.mm });
+  it.pitch = it.auto.pitch; it.roll = it.auto.roll; return it;
+}
+function addFiles(list) {
+  for (const f of list) chain = chain.then(async () => {
+    $('err').textContent = 'Reading ' + f.name + '…';
+    if (cur) $('note').textContent = 'Reading ' + f.name + '…';
+    try { const it = await load(f); $('err').textContent = ''; items.push(it); draw(it); thumb(it); show(it); }
+    catch (e) { console.log(e); const m = f.name + ' could not be opened. This browser may not support that file type; a JPEG or PNG will work.'; $('err').textContent = m; if (cur) $('note').textContent = m; }
+  });
+}
+function draw(it) {
+  const pl = plan(it.w, it.h, it.auto.f, it.pitch, it.roll, it.keep);
+  if (!it.out) it.out = canvas(it.w, it.h, it.info.p3);
+  const same = !it.pitch && !it.roll, d = same ? it.px.data : warp(it.px.data, it.w, it.h, pl, false);
+  it.out[1].putImageData(new ImageData(d, it.w, it.h, { colorSpace: it.px.colorSpace || 'srgb' }), 0, 0);
+}
+function thumb(it) {
+  if (!it.btn) { it.btn = document.createElement('button'); it.btn.title = it.name; it.btn.setAttribute('aria-label', it.name); it.btn.onclick = () => show(it); it.tc = canvas(Math.round(124 * it.w / it.h), 124); it.btn.append(it.tc[0]); $('strip').append(it.btn); }
+  it.tc[1].drawImage(it.out[0], 0, 0, it.tc[0].width, 124);
+}
+function describe(it) {
+  if (it.saved) return it.saved; if (!it.auto.ok) return 'Not enough straight vertical lines found, so this photo was left as is. You can adjust it by hand.';
+  const p = Math.abs(it.auto.pitch / RAD), r = Math.abs(it.auto.roll / RAD);
+  return p < .3 && r < .3 ? 'Already straight.' : `Used ${it.auto.lines} lines. Camera was tilted ${p.toFixed(1)}° ${it.auto.pitch < 0 ? 'down' : 'up'} and rotated ${r.toFixed(1)}°.`;
+}
+function show(it) {
+  cur = it; $('empty').hidden = !!it; $('work').hidden = $('strip').hidden = !it; $('all').hidden = items.length < 2; if (!it) return;
+  for (const i of items) i.btn.setAttribute('aria-current', i === it);
+  for (const [id, s] of [['before', it.small], ['after', it.out[0]]]) { const c = $(id), n = c.cloneNode(); n.width = it.w; n.height = it.h; c.replaceWith(n); n.getContext('2d', { colorSpace: it.info.p3 ? 'display-p3' : 'srgb' }).drawImage(s, 0, 0); }
+  $('name').textContent = it.name; $('note').textContent = describe(it); sliders(); layout();
+}
+function sliders() { $('p').value = cur.pitch / RAD; $('r').value = cur.roll / RAD; $('k').value = cur.keep; $('op').textContent = (cur.pitch / RAD).toFixed(1) + '°'; $('or').textContent = (cur.roll / RAD).toFixed(1) + '°'; }
+function layout() {
+  if (!cur) return; const v = $('view'), k = Math.min((v.clientWidth - 24) / cur.w, (v.clientHeight - 24) / cur.h), w = cur.w * k, h = cur.h * k;
+  Object.assign($('stage').style, { width: w + 'px', height: h + 'px', left: (v.clientWidth - w) / 2 + 'px', top: (v.clientHeight - h) / 2 + 'px' });
+  $('before').style.clipPath = `inset(0 ${100 - split * 100}% 0 0)`; $('bar').style.left = split * 100 + '%';
+}
+let raf = 0;
+function changed() { cur.saved = ''; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { draw(cur); $('after').getContext('2d').drawImage(cur.out[0], 0, 0); sliders(); thumb(cur); $('note').textContent = describe(cur); }); }
+$('p').oninput = e => { cur.pitch = e.target.value * RAD; changed(); };
+$('r').oninput = e => { cur.roll = e.target.value * RAD; changed(); };
+$('k').oninput = e => { cur.keep = +e.target.value; changed(); };
+$('auto').onclick = () => { cur.pitch = cur.auto.pitch; cur.roll = cur.auto.roll; cur.keep = 0; changed(); };
+$('g').onchange = e => $('grid').hidden = !e.target.checked;
+$('rm').onclick = () => { const i = items.indexOf(cur); items.splice(i, 1); cur.btn.remove(); show(items[Math.min(i, items.length - 1)] || null); };
+
+async function renderAt(it, k) {
+  const W = Math.round(it.W * k), H = Math.round(it.H * k), bmp = await createImageBitmap(it.file, { imageOrientation: 'from-image' }), [c, x] = canvas(W, H, it.info.p3);
+  x.drawImage(bmp, 0, 0, W, H); bmp.close();
+  if (it.pitch || it.roll) {
+    const s = pixels(x, W, H), r = await ask({ type: 'warp', data: s.data, w: W, h: H, plan: plan(W, H, it.auto.f, it.pitch, it.roll, it.keep) }, [s.data.buffer]);
+    x.putImageData(new ImageData(r, W, H, { colorSpace: it.info.p3 ? 'display-p3' : 'srgb' }), 0, 0);
+  }
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .95)); c.width = c.height = 0; if (!blob) throw Error('too large');
+  it.size = `${W} × ${H}`; it.reduced = k < 1;
+  return it.info.exif ? new Blob([blob.slice(0, 2), it.info.exif, blob.slice(2)], { type: 'image/jpeg' }) : blob;
+}
+// Finished photo as a file. Very large photos can exceed a phone's memory, so those are retried smaller, and the note says so.
+const settings = it => [it.pitch, it.roll, it.keep].join();
+async function finished(it) {
+  const key = settings(it); if (it.done?.key === key) return it.done.file;
+  for (const i of items) i.done = null;                    // hold only one full-size result at a time
+  let b; try { b = await renderAt(it, 1); } catch (e) { console.log(e); const k = Math.sqrt(12e6 / (it.W * it.H)); if (k >= 1) throw e; b = await renderAt(it, k); }
+  const file = new File([b], it.name.replace(/\.[^.]+$/, '') + '_straightened.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+  it.done = { key, file }; return file;
+}
+const sizeNote = it => it.size + (it.reduced ? ', reduced because the original is too large for this phone' : '');
+const setBusy = b => { for (const id of ['save', 'all', 'share']) $(id).disabled = b; };
+async function save(list) {
+  setBusy(true); let failed = 0;
+  for (const it of list) {
+    if (list.length > 1) show(it); if (it === cur) $('note').textContent = 'Saving at full size…';
+    try {
+      const f = await finished(it), a = document.createElement('a'), u = URL.createObjectURL(f);
+      a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+      it.saved = `Saved to Downloads (${sizeNote(it)}).`; await new Promise(r => setTimeout(r, 500));
+    } catch (e) { console.log(e); failed++; it.saved = 'This photo could not be saved. It may be too large for this device.'; }
+    if (it === cur) $('note').textContent = it.saved;
+  }
+  setBusy(false); if (list.length > 1) $('note').textContent = failed ? `${failed} of ${list.length} photos could not be saved.` : 'All photos saved to Downloads.';
+}
+async function share(it) {
+  setBusy(true); if (it.done?.key !== settings(it)) $('note').textContent = 'Preparing the full-size photo…';
+  let m = '';
+  try {
+    const file = await finished(it);
+    try { await navigator.share({ files: [file] }); m = `Shared (${sizeNote(it)}).`; }
+    catch (e) {
+      if (e.name === 'AbortError') m = describe(it);
+      else if (e.name === 'NotAllowedError') m = 'Ready. Tap Share once more.';   // the phone forgets the first tap if preparing took a while
+      else throw e;
+    }
+  } catch (e) { console.log(e); m = 'This photo could not be shared. Try Save to device.'; }
+  setBusy(false); if (it === cur) $('note').textContent = m;
+}
+if (navigator.canShare?.({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] })) { $('share').hidden = false; $('save').className = ''; }
+$('share').onclick = () => share(cur);
+$('save').onclick = () => save([cur]); $('all').onclick = () => save([...items]);
+$('add').onclick = $('add2').onclick = () => $('file').click();
+$('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+let depth = 0;
+addEventListener('dragenter', e => { e.preventDefault(); depth++; document.body.classList.add('over'); });
+addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('over'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); depth = 0; document.body.classList.remove('over'); addFiles([...e.dataTransfer.files]); });
+const slide = e => { const b = $('stage').getBoundingClientRect(); split = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)); layout(); };
+$('view').onpointerdown = e => { $('view').setPointerCapture(e.pointerId); slide(e); };
+$('view').onpointermove = e => { if (e.buttons) slide(e); };
+addEventListener('resize', layout);
+
+// ---------- Installing, and photos arriving from the Share menu ----------
+let prompt_ = null; const installed = matchMedia('(display-mode: standalone)').matches; $('tip').hidden = installed;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt_ = e; $('inst').hidden = false; });
+addEventListener('appinstalled', () => { $('inst').hidden = true; $('tip').hidden = true; });
+$('inst').onclick = async () => { prompt_.prompt(); await prompt_.userChoice; $('inst').hidden = true; };
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.log(e));
+(async () => {
+  if (!new URLSearchParams(location.search).has('shared')) return;
+  history.replaceState(null, '', './');
+  const c = await caches.open('shared-photos'), files = [];
+  for (const k of await c.keys()) { const r = await c.match(k), b = await r.blob(); files.push(new File([b], decodeURIComponent(r.headers.get('X-Name')), { type: b.type })); await c.delete(k); }
+  files.length ? addFiles(files) : $('err').textContent = 'No photo came through. Try sharing it again.';
+})().catch(e => { console.log(e); $('err').textContent = 'The shared photo could not be read. Try sharing it again.'; });
+</script></body></html>
