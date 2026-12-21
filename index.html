@@ -14,7 +14,7 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(-
 body.over #empty,body.over #view{outline:3px solid var(--go);outline-offset:-3px}
 #work{flex:1;min-height:0;display:grid;grid-template-columns:1fr 290px}
 #view{position:relative;min-width:0;min-height:0;overflow:hidden;touch-action:none;cursor:ew-resize}
-#stage{position:absolute}#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#stage{position:absolute}#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:contain}#before{background:var(--bg)}
 #bar{position:absolute;top:0;bottom:0;width:2px;background:#fff;margin-left:-1px}
 #bar::after{content:"◂ ▸";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;color:#222;border-radius:20px;padding:4px 9px;font-size:13px;white-space:nowrap}
 .tag{position:absolute;bottom:10px;background:#000a;padding:3px 9px;border-radius:4px;font-size:13px}
@@ -26,7 +26,7 @@ input[type=range]{width:100%;accent-color:var(--go);margin:6px 0 0}input[type=ch
 .ends{display:flex;justify-content:space-between;color:var(--dim);font-size:13px}
 #strip{display:flex;gap:8px;padding:10px 20px;border-top:1px solid var(--line);overflow-x:auto}
 #strip button{padding:0;flex:none;height:66px;border-radius:4px;overflow:hidden;border:2px solid transparent;background:#111;min-width:66px}
-#strip button[aria-current=true]{border-color:var(--go)}#strip canvas{height:62px;display:block}
+#strip button[aria-current=true]{border-color:var(--go)}#strip canvas{height:62px;display:block;margin:0 auto}
 .acts{display:flex;gap:10px}.acts button{flex:1}
 button{min-height:44px}
 @media(max-width:760px){header{padding:8px 14px;gap:8px}h1{font-size:16px}header button{padding:8px 12px}#empty{margin:14px}#empty b{font-size:23px}
@@ -44,7 +44,9 @@ button{min-height:44px}
   <div class="acts"><button class="go" id="share" hidden>Share</button><button class="go" id="save">Save to device</button></div>
   <label class="s"><span>Vertical tilt <output id="op"></output></span><input type="range" id="p" min="-40" max="40" step="0.1"></label>
   <label class="s"><span>Rotate <output id="or"></output></span><input type="range" id="r" min="-20" max="20" step="0.1"></label>
-  <div><label class="s"><span>Crop position</span><input type="range" id="k" min="0" max="1" step="0.01"></label><div class="ends"><span>Keep top</span><span>Keep bottom</span></div></div>
+  <label class="s"><span>Strength <output id="os"></output></span><input type="range" id="s" min="0" max="100" step="1"></label>
+  <label><input type="checkbox" id="whole">Don’t crop (fill the corners)</label>
+  <div id="cropbox"><label class="s"><span>Crop position</span><input type="range" id="k" min="0" max="1" step="0.01"></label><div class="ends"><span>Keep top</span><span>Keep bottom</span></div></div>
   <label><input type="checkbox" id="g">Show vertical guides</label>
   <div class="acts"><button id="auto">Reset</button><button id="rm">Remove</button></div>
  </aside></div>
@@ -181,33 +183,71 @@ function analyse(gray, w, h, mm35) {
   return { ok: true, pitch: bp, roll: br, f, lines: inl.length };
 }
 
-// Picks the biggest crop of the original shape. keep: 0 = favour top, 1 = favour bottom.
-// Returns the 3x3 matrix taking output pixels (unit width) back to source (unit width).
-function plan(w, h, f, pitch, roll, keep) {
+// How far to straighten by default. Small tilts get the full fix; steep ones are eased,
+// because a full fix there stretches the picture a lot and forces a heavy crop.
+function autoStrength(pitch) { const d = Math.abs(pitch) / RAD; return d <= 10 ? 1 : Math.max(.65, Math.round((1 - (d - 10) / 30) * 20) / 20); }
+
+// Picks the crop. keep: null = biggest crop that stays near the top, 0..1 = top..bottom of every usable position.
+// whole: no crop; the empty corners are filled from the nearest edge.
+// Returns the 3x3 matrix taking output pixels (unit width) back to source (unit width), plus the output size.
+function plan(w, h, f, pitch, roll, keep, whole) {
   const R = rot(pitch, roll), a = h / w;
   const fwd = (u, v) => { const x = R[0] * u + R[1] * v + R[2] * f, y = R[3] * u + R[4] * v + R[5] * f, z = R[6] * u + R[7] * v + R[8] * f; return [f * x / z, f * y / z]; };
   const q = [fwd(-.5, -a / 2), fwd(.5, -a / 2), fwd(.5, a / 2), fwd(-.5, a / 2)];
-  const row = y => { let lo = 1e9, hi = -1e9; for (let i = 0; i < 4; i++) { const A = q[i], B = q[(i + 1) % 4]; if ((A[1] - y) * (B[1] - y) <= 0 && A[1] !== B[1]) { const x = A[0] + (y - A[1]) / (B[1] - A[1]) * (B[0] - A[0]); lo = Math.min(lo, x); hi = Math.max(hi, x); } } return [lo, hi]; };
-  const fit = y => { let lo = 0, hi = 4, X = 0; for (let k = 0; k < 28; k++) { const W = (lo + hi) / 2, A = row(y), B = row(y + W * a), l = Math.max(A[0], B[0]), r = Math.min(A[1], B[1]); if (r - l >= W) { lo = W; X = (l + r - W) / 2; } else hi = W; } return [lo, X, y]; };
-  const y0 = Math.min(q[0][1], q[1][1]), y1 = Math.max(q[2][1], q[3][1]), c = [];
-  for (let i = 0; i <= 500; i++) c.push(fit(y0 + (y1 - y0) * i / 500));
-  const m = Math.max(...c.map(e => e[0])), good = c.filter(e => e[0] >= m * .97);
-  const [W, X, Y] = good[Math.round(keep * (good.length - 1))];
-  // output (s,t), s in 0..1, t in 0..a  ->  rotated plane -> source
+  let W, X, Y, ow = w, oh = h, used = keep;
+  if (whole) {
+    const xs = q.map(p => p[0]), ys = q.map(p => p[1]);
+    X = Math.min(...xs); Y = Math.min(...ys); W = Math.max(...xs) - X;
+    ow = w * W; oh = ow * (Math.max(...ys) - Y) / W;
+    const k = Math.min(1, Math.sqrt(1.5 * w * h / (ow * oh))); ow = Math.round(ow * k); oh = Math.round(oh * k);
+  } else {
+    const row = y => { let lo = 1e9, hi = -1e9; for (let i = 0; i < 4; i++) { const A = q[i], B = q[(i + 1) % 4]; if ((A[1] - y) * (B[1] - y) <= 0 && A[1] !== B[1]) { const x = A[0] + (y - A[1]) / (B[1] - A[1]) * (B[0] - A[0]); lo = Math.min(lo, x); hi = Math.max(hi, x); } } return [lo, hi]; };
+    const fit = y => { let lo = 0, hi = 4, X = 0; for (let k = 0; k < 28; k++) { const W = (lo + hi) / 2, A = row(y), B = row(y + W * a), l = Math.max(A[0], B[0]), r = Math.min(A[1], B[1]); if (r - l >= W) { lo = W; X = (l + r - W) / 2; } else hi = W; } return [lo, X, y]; };
+    const y0 = Math.min(q[0][1], q[1][1]), y1 = Math.max(q[2][1], q[3][1]), c = [];
+    for (let i = 0; i <= 500; i++) c.push(fit(y0 + (y1 - y0) * i / 500));
+    const m = Math.max(...c.map(e => e[0])), ok = c.filter(e => e[0] >= m * .3);   // every position that still leaves a usable picture
+    let n = keep == null ? ok.findIndex(e => e[0] >= m * .9) : Math.round(keep * (ok.length - 1));
+    used = ok.length > 1 ? n / (ok.length - 1) : 0; [W, X, Y] = ok[n];
+  }
+  // output (s,t), s in 0..1, t in 0..oh/ow  ->  rotated plane -> source
   const M = [R[0] * W, R[3] * W, R[0] * X + R[3] * Y + R[6] * f, R[1] * W, R[4] * W, R[1] * X + R[4] * Y + R[7] * f, R[2] * W, R[5] * W, R[2] * X + R[5] * Y + R[8] * f];
-  return { M, f, width: W };
+  return { M, f, width: W, ow, oh, keep: used, whole: !!whole };
 }
 
 // Recalculates every pixel. Smooth (16-sample) blending for saving, fast (4-sample) for preview.
 function warp(src, w, h, pl, smooth) {
-  const out = new Uint8ClampedArray(w * h * 4), M = pl.M, f = pl.f, a = h / w, wx = new Float64Array(4), wy = new Float64Array(4);
+  const OW = pl.ow || w, OH = pl.oh || h, out = new Uint8ClampedArray(OW * OH * 4), M = pl.M, f = pl.f, a = h / w, wx = new Float64Array(4), wy = new Float64Array(4);
   const cub = (t, o) => { const t2 = t * t, t3 = t2 * t; o[0] = (-t3 + 2 * t2 - t) / 2; o[1] = (3 * t3 - 5 * t2 + 2) / 2; o[2] = (-3 * t3 + 4 * t2 + t) / 2; o[3] = (t3 - t2) / 2; };
+  // For "don't crop": a small, heavily blurred copy, mirrored past the edges, paints the empty corners softly.
+  let bs = 0, bw = 0, bh = 0, blur = null;
+  if (pl.whole) {
+    bs = Math.max(4, Math.round(Math.max(w, h) / 90)); bw = Math.ceil(w / bs); bh = Math.ceil(h / bs); blur = new Float32Array(bw * bh * 3);
+    const n = new Float32Array(bw * bh);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = ((y / bs | 0) * bw + (x / bs | 0)), p = (y * w + x) * 4; blur[i * 3] += src[p]; blur[i * 3 + 1] += src[p + 1]; blur[i * 3 + 2] += src[p + 2]; n[i]++; }
+    for (let i = 0; i < n.length; i++) for (let k = 0; k < 3; k++) blur[i * 3 + k] /= n[i];
+    const tmp = new Float32Array(blur.length), R = 3;
+    for (let pass = 0; pass < 3; pass++) for (const [W1, H1, dx, dy] of [[bw, bh, 1, 0], [bw, bh, 0, 1]]) {
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) for (let k = 0; k < 3; k++) {
+        let s = 0; for (let d = -R; d <= R; d++) { let X = x + d * dx, Y = y + d * dy; X = X < 0 ? -X : X >= bw ? 2 * bw - 2 - X : X; Y = Y < 0 ? -Y : Y >= bh ? 2 * bh - 2 - Y : Y; X = Math.max(0, Math.min(bw - 1, X)); Y = Math.max(0, Math.min(bh - 1, Y)); s += blur[(Y * bw + X) * 3 + k]; }
+        tmp[(y * bw + x) * 3 + k] = s / (2 * R + 1);
+      }
+      blur.set(tmp);
+    }
+  }
+  const soft = (X, Y, o) => {               // blurred, mirrored colour at source point X,Y
+    let u = X / bs - .5, v = Y / bs - .5, L = 2 * bw - 2, M2 = 2 * bh - 2;
+    u = ((u % L) + L) % L; v = ((v % M2) + M2) % M2; if (u > bw - 1) u = L - u; if (v > bh - 1) v = M2 - v;
+    const i = u | 0, j = v | 0, a = u - i, b = v - j, i2 = Math.min(i + 1, bw - 1), j2 = Math.min(j + 1, bh - 1);
+    for (let k = 0; k < 3; k++) o[k] = (blur[(j * bw + i) * 3 + k] * (1 - a) + blur[(j * bw + i2) * 3 + k] * a) * (1 - b) + (blur[(j2 * bw + i) * 3 + k] * (1 - a) + blur[(j2 * bw + i2) * 3 + k] * a) * b;
+  };
+  const fc = [0, 0, 0], fade = w * .015;
   let o = 0;
-  for (let y = 0; y < h; y++) {
-    const t = (y + .5) / w;
-    for (let x = 0; x < w; x++, o += 4) {
-      const s = (x + .5) / w, z = f / (M[6] * s + M[7] * t + M[8]);
+  for (let y = 0; y < OH; y++) {
+    const t = (y + .5) / OW;
+    for (let x = 0; x < OW; x++, o += 4) {
+      const s = (x + .5) / OW, z = f / (M[6] * s + M[7] * t + M[8]);
       let X = ((M[0] * s + M[1] * t + M[2]) * z + .5) * w - .5, Y = ((M[3] * s + M[4] * t + M[5]) * z + a / 2) * w - .5;
+      const X0 = X, Y0 = Y, out_ = Math.max(-X, X - (w - 1), -Y, Y - (h - 1), 0);
       X = X < 0 ? 0 : X > w - 1 ? w - 1 : X; Y = Y < 0 ? 0 : Y > h - 1 ? h - 1 : Y;
       const ix = X | 0, iy = Y | 0, fx = X - ix, fy = Y - iy; let r = 0, g = 0, b = 0;
       if (smooth && ix > 0 && iy > 0 && ix < w - 2 && iy < h - 2) {
@@ -225,6 +265,7 @@ function warp(src, w, h, pl, smooth) {
         g = A * src[p + 1] + B * src[p + R + 1] + C * src[p + Dn + 1] + D * src[p + R + Dn + 1];
         b = A * src[p + 2] + B * src[p + R + 2] + C * src[p + Dn + 2] + D * src[p + R + Dn + 2];
       }
+      if (blur && out_ > 0) { soft(X0, Y0, fc); const m = Math.min(1, out_ / fade); r += (fc[0] - r) * m; g += (fc[1] - g) * m; b += (fc[2] - b) * m; }
       out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255;
     }
   }
@@ -285,7 +326,7 @@ async function load(file) {
   const [c, x] = canvas(it.w, it.h, it.info.p3); x.drawImage(bmp, 0, 0, it.w, it.h); bmp.close();
   it.small = c; it.px = pixels(x, it.w, it.h);
   it.auto = await ask({ type: 'analyse', data: it.px.data, w: it.w, h: it.h, mm: it.info.mm });
-  it.pitch = it.auto.pitch; it.roll = it.auto.roll; return it;
+  reset(it); return it;
 }
 function addFiles(list) {
   for (const f of list) chain = chain.then(async () => {
@@ -295,55 +336,66 @@ function addFiles(list) {
     catch (e) { console.log(e); const m = f.name + ' could not be opened. This browser may not support that file type; a JPEG or PNG will work.'; $('err').textContent = m; if (cur) $('note').textContent = m; }
   });
 }
+function reset(it) { it.pitch = it.auto.pitch; it.roll = it.auto.roll; it.strength = autoStrength(it.auto.pitch); it.keep = null; it.whole = false; }
+const planFor = (it, W, H) => plan(W, H, it.auto.f, it.pitch * it.strength, it.roll, it.keep, it.whole);
+const moved = it => !!(it.pitch * it.strength || it.roll);
+const settingsKey = it => [it.pitch, it.roll, it.strength, it.keep, it.whole].join();
 function draw(it) {
-  const pl = plan(it.w, it.h, it.auto.f, it.pitch, it.roll, it.keep);
-  if (!it.out) it.out = canvas(it.w, it.h, it.info.p3);
-  const same = !it.pitch && !it.roll, d = same ? it.px.data : warp(it.px.data, it.w, it.h, pl, false);
-  it.out[1].putImageData(new ImageData(d, it.w, it.h, { colorSpace: it.px.colorSpace || 'srgb' }), 0, 0);
+  const pl = planFor(it, it.w, it.h); it.keep = pl.keep;
+  const [OW, OH] = moved(it) ? [pl.ow, pl.oh] : [it.w, it.h];
+  if (!it.out) it.out = canvas(OW, OH, it.info.p3); else if (it.out[0].width !== OW || it.out[0].height !== OH) { it.out[0].width = OW; it.out[0].height = OH; }
+  const d = moved(it) ? warp(it.px.data, it.w, it.h, pl, false) : it.px.data;
+  it.out[1].putImageData(new ImageData(d, OW, OH, { colorSpace: it.px.colorSpace || 'srgb' }), 0, 0);
+}
+// Straightens the full-size photo held in canvas c and returns its new size.
+async function warpTo(it, c, x, W, H) {
+  if (!moved(it)) return [W, H];
+  const pl = planFor(it, W, H), s = pixels(x, W, H), r = await ask({ type: 'warp', data: s.data, w: W, h: H, plan: pl }, [s.data.buffer]);
+  c.width = pl.ow; c.height = pl.oh; x.putImageData(new ImageData(r, pl.ow, pl.oh, { colorSpace: it.info.p3 ? 'display-p3' : 'srgb' }), 0, 0); return [pl.ow, pl.oh];
 }
 function thumb(it) {
-  if (!it.btn) { it.btn = document.createElement('button'); it.btn.title = it.name; it.btn.setAttribute('aria-label', it.name); it.btn.onclick = () => show(it); it.tc = canvas(Math.round(124 * it.w / it.h), 124); it.btn.append(it.tc[0]); $('strip').append(it.btn); }
-  it.tc[1].drawImage(it.out[0], 0, 0, it.tc[0].width, 124);
+  if (!it.btn) { it.btn = document.createElement('button'); it.btn.title = it.name; it.btn.setAttribute('aria-label', it.name); it.btn.onclick = () => show(it); it.tc = canvas(124, 124); it.btn.append(it.tc[0]); $('strip').append(it.btn); }
+  it.tc[0].width = Math.round(124 * it.out[0].width / it.out[0].height); it.tc[1].drawImage(it.out[0], 0, 0, it.tc[0].width, 124);
 }
 function describe(it) {
   if (it.saved) return it.saved; if (!it.auto.ok) return 'Not enough straight vertical lines found, so this photo was left as is. You can adjust it by hand.';
   const p = Math.abs(it.auto.pitch / RAD), r = Math.abs(it.auto.roll / RAD);
-  return p < .3 && r < .3 ? 'Already straight.' : `Used ${it.auto.lines} lines. Camera was tilted ${p.toFixed(1)}° ${it.auto.pitch < 0 ? 'down' : 'up'} and rotated ${r.toFixed(1)}°.`;
+  if (p < .3 && r < .3) return 'Already straight.';
+  return `Used ${it.auto.lines} lines. Camera was tilted ${p.toFixed(1)}° ${it.auto.pitch < 0 ? 'down' : 'up'} and rotated ${r.toFixed(1)}°.` + (it.strength < 1 && it.strength === autoStrength(it.auto.pitch) && it.pitch === it.auto.pitch ? ` That’s steep, so it’s straightened ${Math.round(it.strength * 100)}% of the way to keep more of the photo.` : '');
 }
 function show(it) {
   cur = it; $('empty').hidden = !!it; $('work').hidden = $('strip').hidden = !it; $('all').hidden = items.length < 2; if (!it) return;
   for (const i of items) i.btn.setAttribute('aria-current', i === it);
-  for (const [id, s] of [['before', it.small], ['after', it.out[0]]]) { const c = $(id), n = c.cloneNode(); n.width = it.w; n.height = it.h; c.replaceWith(n); n.getContext('2d', { colorSpace: it.info.p3 ? 'display-p3' : 'srgb' }).drawImage(s, 0, 0); }
+  for (const [id, s] of [['before', it.small], ['after', it.out[0]]]) { const c = $(id), n = c.cloneNode(); n.width = s.width; n.height = s.height; c.replaceWith(n); n.getContext('2d', { colorSpace: it.info.p3 ? 'display-p3' : 'srgb' }).drawImage(s, 0, 0); }
   $('name').textContent = it.name; $('note').textContent = describe(it); sliders(); layout();
 }
-function sliders() { $('p').value = cur.pitch / RAD; $('r').value = cur.roll / RAD; $('k').value = cur.keep; $('op').textContent = (cur.pitch / RAD).toFixed(1) + '°'; $('or').textContent = (cur.roll / RAD).toFixed(1) + '°'; }
+function sliders() { $('p').value = cur.pitch / RAD; $('r').value = cur.roll / RAD; $('k').value = cur.keep; $('s').value = cur.strength * 100; $('os').textContent = Math.round(cur.strength * 100) + '%'; $('whole').checked = cur.whole; $('cropbox').hidden = cur.whole; $('op').textContent = (cur.pitch / RAD).toFixed(1) + '°'; $('or').textContent = (cur.roll / RAD).toFixed(1) + '°'; }
 function layout() {
-  if (!cur) return; const v = $('view'), k = Math.min((v.clientWidth - 24) / cur.w, (v.clientHeight - 24) / cur.h), w = cur.w * k, h = cur.h * k;
+  if (!cur) return; const v = $('view'), W = cur.out[0].width, H = cur.out[0].height, k = Math.min((v.clientWidth - 24) / W, (v.clientHeight - 24) / H), w = W * k, h = H * k;
   Object.assign($('stage').style, { width: w + 'px', height: h + 'px', left: (v.clientWidth - w) / 2 + 'px', top: (v.clientHeight - h) / 2 + 'px' });
   $('before').style.clipPath = `inset(0 ${100 - split * 100}% 0 0)`; $('bar').style.left = split * 100 + '%';
 }
 let raf = 0;
-function changed() { cur.saved = ''; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { draw(cur); $('after').getContext('2d').drawImage(cur.out[0], 0, 0); sliders(); thumb(cur); $('note').textContent = describe(cur); }); }
+function changed() { cur.saved = ''; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { draw(cur); const a = $('after'); if (a.width !== cur.out[0].width || a.height !== cur.out[0].height) { a.width = cur.out[0].width; a.height = cur.out[0].height; } a.getContext('2d').drawImage(cur.out[0], 0, 0); sliders(); thumb(cur); layout(); $('note').textContent = describe(cur); }); }
 $('p').oninput = e => { cur.pitch = e.target.value * RAD; changed(); };
 $('r').oninput = e => { cur.roll = e.target.value * RAD; changed(); };
 $('k').oninput = e => { cur.keep = +e.target.value; changed(); };
-$('auto').onclick = () => { cur.pitch = cur.auto.pitch; cur.roll = cur.auto.roll; cur.keep = 0; changed(); };
+$('auto').onclick = () => { reset(cur); changed(); };
+$('s').oninput = e => { cur.strength = e.target.value / 100; changed(); };
+$('whole').onchange = e => { cur.whole = e.target.checked; changed(); };
 $('g').onchange = e => $('grid').hidden = !e.target.checked;
 $('rm').onclick = () => { const i = items.indexOf(cur); items.splice(i, 1); cur.btn.remove(); show(items[Math.min(i, items.length - 1)] || null); };
 
 async function renderAt(it, k) {
   const W = Math.round(it.W * k), H = Math.round(it.H * k), bmp = await createImageBitmap(it.file, { imageOrientation: 'from-image' }), [c, x] = canvas(W, H, it.info.p3);
   x.drawImage(bmp, 0, 0, W, H); bmp.close();
-  if (it.pitch || it.roll) {
-    const s = pixels(x, W, H), r = await ask({ type: 'warp', data: s.data, w: W, h: H, plan: plan(W, H, it.auto.f, it.pitch, it.roll, it.keep) }, [s.data.buffer]);
-    x.putImageData(new ImageData(r, W, H, { colorSpace: it.info.p3 ? 'display-p3' : 'srgb' }), 0, 0);
-  }
+  const [OW, OH] = await warpTo(it, c, x, W, H);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .95)); c.width = c.height = 0; if (!blob) throw Error('too large');
-  it.size = `${W} × ${H}`; it.reduced = k < 1;
+  it.size = `${OW} × ${OH}`; it.reduced = k < 1;
   return it.info.exif ? new Blob([blob.slice(0, 2), it.info.exif, blob.slice(2)], { type: 'image/jpeg' }) : blob;
 }
 // Finished photo as a file. Very large photos can exceed a phone's memory, so those are retried smaller, and the note says so.
-const settings = it => [it.pitch, it.roll, it.keep].join();
+const settings = settingsKey;
 async function finished(it) {
   const key = settings(it); if (it.done?.key === key) return it.done.file;
   for (const i of items) i.done = null;                    // hold only one full-size result at a time
